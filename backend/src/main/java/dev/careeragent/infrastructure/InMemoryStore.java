@@ -61,13 +61,28 @@ public class InMemoryStore {
     }
 
     @Scheduled(fixedDelayString = "${app.persistence.flush-ms:1500}")
-    public void flush() { if (persistence != null) persistence.save(snapshot()); }
+    public synchronized void flush() { if (persistence != null) persistence.save(snapshot()); }
     @PreDestroy public void shutdown() { flush(); }
 
     private StoreSnapshot snapshot() {
-        return new StoreSnapshot(ids.get(), Map.copyOf(users), Map.copyOf(profiles), Map.copyOf(skills),
-                Map.copyOf(userSkills), Map.copyOf(resumes), Map.copyOf(jobs), Map.copyOf(conversations),
-                Map.copyOf(messages), Map.copyOf(knowledge), Map.copyOf(interviews), Map.copyOf(questions));
+        // Capture children first. Mirror ON DELETE SET NULL / CASCADE for removed jobs.
+        var savedQuestions = new HashMap<>(questions);
+        var savedInterviews = new HashMap<>(interviews);
+        var savedMessages = Map.copyOf(messages);
+        var savedConversations = new HashMap<>(conversations);
+        var savedJobs = Map.copyOf(jobs);
+        savedConversations.replaceAll((id, c) -> c.jobId() == null || savedJobs.containsKey(c.jobId()) ? c :
+                new Conversation(id, c.userId(), c.scene(), c.title(), null, c.createdAt()));
+        savedInterviews.values().removeIf(i -> !savedJobs.containsKey(i.jobId()));
+        savedQuestions.values().removeIf(q -> !savedInterviews.containsKey(q.interviewId()));
+        var savedSkills = Map.copyOf(userSkills);
+        var savedResumes = Map.copyOf(resumes);
+        var savedKnowledge = Map.copyOf(knowledge);
+        var savedProfiles = Map.copyOf(profiles);
+        var savedUsers = Map.copyOf(users);
+        return new StoreSnapshot(ids.get(), savedUsers, savedProfiles, Map.copyOf(skills),
+                savedSkills, savedResumes, savedJobs, Map.copyOf(savedConversations),
+                savedMessages, savedKnowledge, Map.copyOf(savedInterviews), Map.copyOf(savedQuestions));
     }
 
     private boolean restore(StoreSnapshot state) {

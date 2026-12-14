@@ -6,7 +6,7 @@
 [![Public smoke test](https://github.com/makabaka-commits/CareerAgent/actions/workflows/public-smoke.yml/badge.svg)](https://github.com/makabaka-commits/CareerAgent/actions/workflows/public-smoke.yml)
 [![License](https://img.shields.io/badge/license-MIT-0f4a37.svg)](LICENSE)
 
-[在线体验](https://stepwise-app.onrender.com) · [系统架构](docs/architecture.md) · [API 文档](docs/api.md) · [部署说明](docs/deployment.md)
+[在线体验](https://stepwise-app.onrender.com) · [系统架构](docs/architecture.md) · [检索实验](docs/retrieval-benchmark.md) · [API 文档](docs/api.md) · [部署说明](docs/deployment.md)
 
 Stepwise 是一个面向计算机专业学生的求职准备工作台。用户可以上传简历、录入岗位 JD，查看有依据的匹配结果，并围绕技能差距继续进行 Agent 咨询和模拟面试。
 
@@ -47,6 +47,11 @@ flowchart LR
 ```
 
 未确认的技能证据会再乘以 `0.7`。最终分数表示“当前简历证据与这份 JD 的契合程度”，不是录用概率。完整规则见[评分设计](docs/scoring.md)。
+
+## 工程验证
+
+- **增量持久化**。对比本次快照与上次已提交快照，在一个 JDBC 事务内按主键写入变化行。[集成测试](backend/src/test/java/dev/careeragent/infrastructure/JdbcStatePersistenceTest.java)验证了 1,000 条消息中的单条更新、约束冲突回滚和重启恢复。
+- **检索实验**。在 27 个片段上比较 5 种方案。加权融合后，54 条有答案查询的 MRR@3 从 0.784 提高到 0.836，与纯 BM25 持平。另有 6 条无答案查询，其中 4 条仍被混合检索误召回。[查看实验设计和复现命令](docs/retrieval-benchmark.md)。
 
 ## 技术架构
 

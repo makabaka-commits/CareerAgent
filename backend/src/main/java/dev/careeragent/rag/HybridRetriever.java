@@ -38,7 +38,14 @@ final class HybridRetriever {
     }
 
     List<RetrievedKnowledge> search(String query,List<KnowledgeChunk> chunks,int limit) {
+        return search(query, chunks, limit, Mode.DEFAULT);
+    }
+
+    enum Mode { DEFAULT, BM25, BGE, RRF, RERANK, WEIGHTED }
+
+    List<RetrievedKnowledge> search(String query, List<KnowledgeChunk> chunks, int limit, Mode mode) {
         if(query==null || query.isBlank() || chunks.isEmpty()) return List.of();
+        if (mode == Mode.BGE) return results(semantic(query, chunks), limit);
         var words=terms(query).keySet();
         Map<KnowledgeChunk,Map<String,Integer>> docs=new LinkedHashMap<>();
         Map<String,Integer> df=new HashMap<>();
@@ -60,22 +67,35 @@ final class HybridRetriever {
             }
             if(score>0) lexical.put(chunk,score);
         });
+        if (mode == Mode.BM25) return results(lexical, limit);
         Map<KnowledgeChunk,Double> fused=new HashMap<>();
-        fuse(lexical,fused);
-        if(embed!=null) {
-            try { fuse(semantic(query,chunks),fused); }
-            catch(RuntimeException | LinkageError e) {
+        // Keep exact technical terms competitive when both retrievers return long lists.
+        Map<KnowledgeChunk,Double> vectors = Map.of();
+        if (embed != null) {
+            try {
+                vectors = semantic(query, chunks);
+            } catch (RuntimeException | LinkageError e) {
+                if (mode != Mode.DEFAULT) throw e;
                 org.slf4j.LoggerFactory.getLogger(getClass()).warn("Embedding unavailable, using BM25 ({})",e.getClass().getSimpleName());
             }
         }
+        boolean weighted = !vectors.isEmpty() && (mode == Mode.DEFAULT || mode == Mode.WEIGHTED);
+        int k = weighted ? 5 : 60;
+        fuse(lexical, fused, k, weighted ? 1.25 : 1);
+        fuse(vectors, fused, k, weighted ? 0.75 : 1);
+        if (mode == Mode.RRF) return results(fused, limit);
         // Rerank the RRF shortlist by query coverage and exact phrases.
         String phrase=query.strip().toLowerCase(Locale.ROOT);
         fused.replaceAll((chunk,rrf)->{
             double hits=words.stream().filter(docs.get(chunk)::containsKey).count();
             double coverage=hits/Math.max(1,words.size());
             double exact=phrase.length()>1 && document(chunk).toLowerCase(Locale.ROOT).contains(phrase)?1:0;
-            return 0.65*rrf*30.5+0.25*coverage+0.10*exact;
+            return 0.65*rrf*(k+1)/2+0.25*coverage+0.10*exact;
         });
+        return results(fused, limit);
+    }
+
+    private static List<RetrievedKnowledge> results(Map<KnowledgeChunk, Double> fused, int limit) {
         Set<String> seen=new HashSet<>();
         return ranked(fused).stream().filter(c->seen.add(c.content())).limit(Math.max(1,Math.min(10,limit)))
                 .map(c->new RetrievedKnowledge(c.id(),c.title(),c.source(),c.section(),c.content(),fused.get(c))).toList();
@@ -90,11 +110,11 @@ final class HybridRetriever {
                 .reversed().thenComparingLong(KnowledgeChunk::id)).toList();
     }
 
-    private static void fuse(Map<KnowledgeChunk,Double> scores,Map<KnowledgeChunk,Double> fused) {
+    private static void fuse(Map<KnowledgeChunk,Double> scores,Map<KnowledgeChunk,Double> fused, int k, double weight) {
         int rank=0;
         for(var chunk:ranked(scores)) {
             if(++rank>20) break;
-            fused.merge(chunk,1.0/(60+rank),Double::sum);
+            fused.merge(chunk,weight/(k+rank),Double::sum);
         }
     }
 

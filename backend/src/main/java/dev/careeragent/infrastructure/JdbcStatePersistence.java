@@ -19,7 +19,10 @@ public class JdbcStatePersistence implements StatePersistence {
     private final JdbcClient jdbc; private final ObjectMapper json; private final TransactionTemplate transactions;
     public JdbcStatePersistence(JdbcClient jdbc,ObjectMapper json,TransactionTemplate transactions){this.jdbc=jdbc;this.json=json;this.transactions=transactions;}
 
-    @Override public Optional<StoreSnapshot> load(){
+    private StoreSnapshot committed;
+
+    @Override public synchronized Optional<StoreSnapshot> load(){
+        committed = null; // Legacy snapshots still need their first relational insert.
         Long lastId=jdbc.sql("SELECT last_value FROM app_sequence WHERE name='global'").query(Long.class).optional().orElse(null);
         if(lastId==null)return legacySnapshot();
         try{
@@ -34,29 +37,108 @@ public class JdbcStatePersistence implements StatePersistence {
             Map<Long,KnowledgeChunk> knowledge=map(jdbc.sql("SELECT * FROM knowledge_chunk").query((r,n)->new KnowledgeChunk(r.getLong("id"),r.getString("title"),r.getString("source"),r.getString("topic"),r.getString("section"),r.getString("content"))).list(),KnowledgeChunk::id);
             Map<Long,Interview> interviews=map(jdbc.sql("SELECT * FROM interview").query((r,n)->new Interview(r.getLong("id"),r.getLong("user_id"),r.getLong("job_id"),r.getString("status"),read(r.getString("question_ids_json"),new TypeReference<List<Long>>(){}),(Double)r.getObject("total_score"),readNullable(r.getString("report_json"),InterviewReport.class),instantNullable(r,"started_at"),instantNullable(r,"finished_at"))).list(),Interview::id);
             Map<Long,InterviewQuestion> questions=map(jdbc.sql("SELECT * FROM interview_question").query((r,n)->new InterviewQuestion(r.getLong("id"),r.getLong("interview_id"),r.getInt("sequence_no"),r.getString("question"),r.getString("skill_name"),r.getString("difficulty"),read(r.getString("reference_points_json"),new TypeReference<List<String>>(){}),r.getString("user_answer"),(Double)r.getObject("score"),readNullable(r.getString("evaluation_json"),QuestionEvaluation.class),nullableLong(r,"parent_question_id"))).list(),InterviewQuestion::id);
-            return Optional.of(new StoreSnapshot(lastId,users,profiles,skills,userSkills,resumes,jobs,conversations,messages,knowledge,interviews,questions));
+            committed = new StoreSnapshot(lastId,users,profiles,skills,userSkills,resumes,jobs,conversations,messages,knowledge,interviews,questions);
+            return Optional.of(committed);
         }catch(Exception e){throw new IllegalStateException("无法读取关系型业务数据",e);}
     }
 
     private Optional<StoreSnapshot> legacySnapshot(){
-        try{return jdbc.sql("SELECT payload FROM career_state WHERE id=1").query(String.class).optional().map(value->{try{return json.readValue(value,StoreSnapshot.class);}catch(Exception e){throw new IllegalStateException("无法迁移旧版数据",e);}});}catch(Exception tableMissing){return Optional.empty();}
+        try{return jdbc.sql("SELECT payload FROM career_state WHERE id=1").query(String.class).optional().map(value->{try{return json.readValue(value,StoreSnapshot.class);}catch(Exception e){throw new IllegalStateException("无法迁移旧版数据",e);}});}catch(org.springframework.jdbc.BadSqlGrammarException tableMissing){return Optional.empty();}
     }
 
-    @Override public void save(StoreSnapshot s){transactions.executeWithoutResult(status->{try{
-        for(String table:List.of("interview_question","interview","message","conversation","user_skill","resume","job_description","knowledge_chunk","career_profile","skill","user_account"))jdbc.sql("DELETE FROM "+table).update();
-        for(User v:s.users().values())jdbc.sql("INSERT INTO user_account(id,username,email,password_hash,role,created_at) VALUES(:id,:u,:e,:p,'USER',:c)").param("id",v.id()).param("u",v.username()).param("e",v.email()).param("p",v.passwordHash()).param("c",Timestamp.from(v.createdAt())).update();
-        for(Profile v:s.profiles().values())jdbc.sql("INSERT INTO career_profile VALUES(:id,:s,:m,:g,:p,:c,:d)").param("id",v.userId()).param("s",v.school()).param("m",v.major()).param("g",v.grade()).param("p",v.targetPosition()).param("c",v.targetCity()).param("d",v.selfDescription()).update();
-        for(Skill v:s.skills().values())jdbc.sql("INSERT INTO skill VALUES(:id,:c,:n,:g,:a)").param("id",v.id()).param("c",v.code()).param("n",v.name()).param("g",v.category()).param("a",write(v.aliases())).update();
-        for(UserSkill v:s.userSkills().values())jdbc.sql("INSERT INTO user_skill VALUES(:id,:u,:s,:l,:o,:e,:r,:c)").param("id",v.id()).param("u",v.userId()).param("s",v.skillId()).param("l",v.level()).param("o",v.source()).param("e",v.evidence()).param("r",v.sourceRefId()).param("c",v.confirmed()).update();
-        for(Resume v:s.resumes().values())jdbc.sql("INSERT INTO resume VALUES(:id,:u,:n,:t,:k,:x,:p,:s,:c,:e,:a)").param("id",v.id()).param("u",v.userId()).param("n",v.fileName()).param("t",v.contentType()).param("k",v.fileKey()).param("x",v.rawText()).param("p",writeNullable(v.parsed())).param("s",v.status()).param("c",v.current()).param("e",v.errorMessage()).param("a",Timestamp.from(v.createdAt())).update();
-        for(Job v:s.jobs().values())jdbc.sql("INSERT INTO job_description VALUES(:id,:u,:c,:p,:r,:j,:s,:a)").param("id",v.id()).param("u",v.userId()).param("c",v.companyName()).param("p",v.positionName()).param("r",v.rawContent()).param("j",write(v.requirements())).param("s",v.status()).param("a",Timestamp.from(v.createdAt())).update();
-        for(Conversation v:s.conversations().values())jdbc.sql("INSERT INTO conversation VALUES(:id,:u,:s,:t,:j,:c)").param("id",v.id()).param("u",v.userId()).param("s",v.scene()).param("t",v.title()).param("j",v.jobId()).param("c",Timestamp.from(v.createdAt())).update();
-        for(Message v:s.messages().values())jdbc.sql("INSERT INTO message VALUES(:id,:c,:r,:x,:m,:a)").param("id",v.id()).param("c",v.conversationId()).param("r",v.role()).param("x",v.content()).param("m",write(v.metadata())).param("a",Timestamp.from(v.createdAt())).update();
-        for(KnowledgeChunk v:s.knowledge().values())jdbc.sql("INSERT INTO knowledge_chunk VALUES(:id,:t,:s,:o,:e,:c)").param("id",v.id()).param("t",v.title()).param("s",v.source()).param("o",v.topic()).param("e",v.section()).param("c",v.content()).update();
-        for(Interview v:s.interviews().values())jdbc.sql("INSERT INTO interview VALUES(:id,:u,:j,:s,:q,:t,:r,:a,:f)").param("id",v.id()).param("u",v.userId()).param("j",v.jobId()).param("s",v.status()).param("q",write(v.questionIds())).param("t",v.totalScore()).param("r",writeNullable(v.report())).param("a",timestamp(v.startedAt())).param("f",timestamp(v.finishedAt())).update();
-        for(InterviewQuestion v:s.questions().values())jdbc.sql("INSERT INTO interview_question VALUES(:id,:i,:n,:q,:s,:d,:r,:a,:c,:e,:p)").param("id",v.id()).param("i",v.interviewId()).param("n",v.sequenceNo()).param("q",v.question()).param("s",v.skillName()).param("d",v.difficulty()).param("r",write(v.referencePoints())).param("a",v.userAnswer()).param("c",v.score()).param("e",writeNullable(v.evaluation())).param("p",v.parentQuestionId()).update();
-        int changed=jdbc.sql("UPDATE app_sequence SET last_value=:v WHERE name='global'").param("v",s.lastId()).update();if(changed==0)jdbc.sql("INSERT INTO app_sequence(name,last_value) VALUES('global',:v)").param("v",s.lastId()).update();
-    }catch(Exception e){status.setRollbackOnly();throw new IllegalStateException("无法保存关系型业务数据",e);}});}
+    @Override public synchronized void save(StoreSnapshot next) {
+        if (next.equals(committed)) return;
+        transactions.executeWithoutResult(status -> {
+            StoreSnapshot old = committed == null ? EMPTY : committed;
+            removeMissing("interview_question", "id", old.questions(), next.questions());
+            removeMissing("interview", "id", old.interviews(), next.interviews());
+            removeMissing("knowledge_chunk", "id", old.knowledge(), next.knowledge());
+            removeMissing("message", "id", old.messages(), next.messages());
+            removeMissing("conversation", "id", old.conversations(), next.conversations());
+            removeMissing("job_description", "id", old.jobs(), next.jobs());
+            removeMissing("resume", "id", old.resumes(), next.resumes());
+            removeMissing("user_skill", "id", old.userSkills(), next.userSkills());
+            removeMissing("skill", "id", old.skills(), next.skills());
+            removeMissing("career_profile", "user_id", old.profiles(), next.profiles());
+            removeMissing("user_account", "id", old.users(), next.users());
+            writeChanges("user_account", "id, username, email, password_hash, created_at",
+                    old.users(), next.users(), v -> new Object[]{
+                        v.id(), v.username(), v.email(), v.passwordHash(), Timestamp.from(v.createdAt())});
+            writeChanges("career_profile", "user_id, school, major, grade, target_position, target_city, self_description",
+                    old.profiles(), next.profiles(), v -> new Object[]{
+                        v.userId(), v.school(), v.major(), v.grade(), v.targetPosition(), v.targetCity(), v.selfDescription()});
+            writeChanges("skill", "id, code, name, category, aliases_json",
+                    old.skills(), next.skills(), v -> new Object[]{
+                        v.id(), v.code(), v.name(), v.category(), write(v.aliases())});
+            writeChanges("user_skill", "id, user_id, skill_id, level, source, evidence, source_ref_id, confirmed",
+                    old.userSkills(), next.userSkills(), v -> new Object[]{
+                        v.id(), v.userId(), v.skillId(), v.level(), v.source(), v.evidence(), v.sourceRefId(), v.confirmed()});
+            writeChanges("resume", "id, user_id, file_name, content_type, file_key, raw_text, parsed_json, status, is_current, error_message, created_at",
+                    old.resumes(), next.resumes(), v -> new Object[]{
+                        v.id(), v.userId(), v.fileName(), v.contentType(), v.fileKey(), v.rawText(), writeNullable(v.parsed()), v.status(), v.current(), v.errorMessage(), Timestamp.from(v.createdAt())});
+            writeChanges("job_description", "id, user_id, company_name, position_name, raw_content, requirements_json, status, created_at",
+                    old.jobs(), next.jobs(), v -> new Object[]{
+                        v.id(), v.userId(), v.companyName(), v.positionName(), v.rawContent(), write(v.requirements()), v.status(), Timestamp.from(v.createdAt())});
+            writeChanges("conversation", "id, user_id, scene, title, job_id, created_at",
+                    old.conversations(), next.conversations(), v -> new Object[]{
+                        v.id(), v.userId(), v.scene(), v.title(), v.jobId(), Timestamp.from(v.createdAt())});
+            writeChanges("message", "id, conversation_id, role, content, metadata_json, created_at",
+                    old.messages(), next.messages(), v -> new Object[]{
+                        v.id(), v.conversationId(), v.role(), v.content(), write(v.metadata()), Timestamp.from(v.createdAt())});
+            writeChanges("knowledge_chunk", "id, title, source, topic, section, content",
+                    old.knowledge(), next.knowledge(), v -> new Object[]{
+                        v.id(), v.title(), v.source(), v.topic(), v.section(), v.content()});
+            writeChanges("interview", "id, user_id, job_id, status, question_ids_json, total_score, report_json, started_at, finished_at",
+                    old.interviews(), next.interviews(), v -> new Object[]{
+                        v.id(), v.userId(), v.jobId(), v.status(), write(v.questionIds()), v.totalScore(), writeNullable(v.report()), timestamp(v.startedAt()), timestamp(v.finishedAt())});
+            writeChanges("interview_question", "id, interview_id, sequence_no, question, skill_name, difficulty, reference_points_json, user_answer, score, evaluation_json, parent_question_id",
+                    old.questions(), next.questions(), v -> new Object[]{
+                        v.id(), v.interviewId(), v.sequenceNo(), v.question(), v.skillName(), v.difficulty(), write(v.referencePoints()), v.userAnswer(), v.score(), writeNullable(v.evaluation()), v.parentQuestionId()});
+            if (committed == null) {
+                jdbc.sql("INSERT INTO app_sequence(name,last_value) VALUES('global',?)").param(next.lastId()).update();
+            } else if (old.lastId() != next.lastId()) {
+                jdbc.sql("UPDATE app_sequence SET last_value=? WHERE name='global'").param(next.lastId()).update();
+            }
+        });
+        // Advance only after commit. A failed transaction must retry the same changes.
+        committed = next;
+    }
+
+    private static final StoreSnapshot EMPTY = new StoreSnapshot(0,
+            Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
+            Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
+
+    // Table and column names are constants above. All row values are bound parameters.
+    private void removeMissing(String table, String key, Map<Long, ?> before, Map<Long, ?> after) {
+        for (Long id : before.keySet()) {
+            if (!after.containsKey(id)) {
+                jdbc.sql("DELETE FROM " + table + " WHERE " + key + "=?").param(id).update();
+            }
+        }
+    }
+
+    private <T> void writeChanges(String table, String columns, Map<Long,T> before, Map<Long,T> after,
+                                  java.util.function.Function<T,Object[]> values) {
+        if (after.isEmpty()) return;
+        String[] names = columns.split(", ");
+        String insert = "INSERT INTO " + table + " (" + columns + ") VALUES ("
+                + String.join(",", Collections.nCopies(names.length, "?")) + ")";
+        String update = "UPDATE " + table + " SET "
+                + String.join("=?, ", Arrays.copyOfRange(names, 1, names.length)) + "=? WHERE " + names[0] + "=?";
+        after.forEach((id, row) -> {
+            T previous = before.get(id);
+            if (row.equals(previous)) return;
+            Object[] params = values.apply(row);
+            if (previous == null) {
+                jdbc.sql(insert).params(params).update();
+            } else {
+                Collections.rotate(Arrays.asList(params), -1);
+                if (jdbc.sql(update).params(params).update() != 1) {
+                    throw new IllegalStateException("Missing row in " + table + " for id " + id);
+                }
+            }
+        });
+    }
 
     private String write(Object v){try{return json.writeValueAsString(v);}catch(Exception e){throw new IllegalStateException(e);}}
     private String writeNullable(Object v){return v==null?null:write(v);}
