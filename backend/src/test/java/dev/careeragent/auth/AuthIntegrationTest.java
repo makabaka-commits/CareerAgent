@@ -12,6 +12,18 @@ class AuthIntegrationTest{
   String response=mvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON).content("{\"username\":\"tester\",\"email\":\"tester@example.com\",\"password\":\"secret12\"}")).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
   Map<?,?> root=json.readValue(response,Map.class);String token=(String)((Map<?,?>)root.get("data")).get("token");
   mvc.perform(get("/api/v1/profiles/me").header("Authorization","Bearer "+token)).andExpect(status().isOk()).andExpect(jsonPath("$.data.major").value("计算机科学与技术"));
+  mvc.perform(post("/api/v1/admin/knowledge/documents").header("Authorization","Bearer "+token)
+          .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"a\",\"source\":\"b\",\"topic\":\"c\",\"section\":\"d\",\"content\":\"e\"}"))
+          .andExpect(status().isForbidden());
+  String conversation=mvc.perform(post("/api/v1/conversations").header("Authorization","Bearer "+token)
+          .contentType(MediaType.APPLICATION_JSON).content("{\"scene\":\"GENERAL\"}"))
+          .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+  Object id=((Map<?,?>)json.readValue(conversation,Map.class).get("data")).get("id");
+  mvc.perform(post("/api/v1/conversations/"+id+"/messages").header("Authorization","Bearer "+token)
+          .contentType(MediaType.APPLICATION_JSON).content("{\"message\":\"Redis TTL\"}"))
+          .andExpect(status().isOk()).andExpect(jsonPath("$.data.metadata.fallbackReason").value("model_disabled"))
+          .andExpect(jsonPath("$.data.metadata.retrievedIds[0]").isNumber())
+          .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.containsString("缓存设计")));
   store.flush();Assertions.assertEquals(1L,jdbc.sql("SELECT COUNT(*) FROM user_account WHERE username='tester'").query(Long.class).single());
   mvc.perform(post("/api/v1/auth/logout").header("Authorization","Bearer "+token)).andExpect(status().isOk());
   mvc.perform(get("/api/v1/profiles/me").header("Authorization","Bearer "+token)).andExpect(status().isUnauthorized());

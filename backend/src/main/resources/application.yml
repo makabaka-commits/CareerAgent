@@ -30,6 +30,7 @@ spring:
         options:
           model: ${AI_CHAT_MODEL:gpt-4.1-mini}
     model:
+      embedding: ${AI_EMBEDDING_PROVIDER:none}
       chat: ${AI_PROVIDER:none}
 management:
   endpoints:
@@ -40,6 +41,9 @@ management:
     health:
       show-details: when_authorized
 app:
+  rag:
+    local-bge: ${RAG_LOCAL_BGE:true}
+    editor-id: ${RAG_EDITOR_ID:0}
   token-secret: ${APP_TOKEN_SECRET:career-agent-local-demo-secret-change-me}
   token:
     access-seconds: ${ACCESS_TOKEN_SECONDS:7200}

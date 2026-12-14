@@ -9,6 +9,8 @@ management:
     redis:
       enabled: ${REDIS_HEALTH_ENABLED:false}
 app:
+  rag:
+    local-bge: ${RAG_LOCAL_BGE:false}
   persistence:
     mode: jdbc
   rate-limit:

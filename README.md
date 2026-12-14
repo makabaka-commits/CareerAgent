@@ -20,8 +20,8 @@ Stepwise 是一个面向计算机专业学生的求职准备工作台。用户�
 | 简历管理 | 上传并解析 PDF、DOCX、Markdown 或纯文本简历 | PDFBox、Apache POI、Tesseract OCR、结构化结果人工确认 |
 | 岗位管理 | 保存公司、职位和完整 JD | 从原始 JD 提取必需项与加分项，保留原文用于追溯 |
 | 证据化匹配 | 查看总分、技能差距和逐项依据 | 确定性加权算法，分别计算技能覆盖、证据强度、熟练度和项目相关性 |
-| 求职 Agent | 针对当前简历和岗位进行连续咨询 | Spring AI 工具调用、会话上下文、SSE 流式状态、超时降级 |
-| 知识检索 | 为建议补充带来源的知识片段 | 词法混合检索、主题过滤、引用返回和提示注入过滤 |
+| 求职 Agent | 针对当前简历和岗位进行连续咨询 | LangGraph4j 条件编排、Spring AI 工具调用、SSE 步骤追踪、面试记忆、回答复核与一次修订 |
+| 知识检索 | 为建议补充带来源的知识片段 | 自动分块、BM25 与 BGE 双路召回、RRF 融合、特征重排 |
 | 模拟面试 | 按目标岗位答题并获得反馈 | 面试状态机、岗位相关题目、结构化评分与复盘建议 |
 
 ## 工作流程
@@ -54,7 +54,8 @@ flowchart LR
 flowchart LR
   UI[Vue 3 + TypeScript] -->|REST / SSE| API[Spring Boot]
   API --> AUTH[Security 鉴权]
-  API --> AGENT[Spring AI Agent]
+  API --> AGENT[LangGraph4j + Spring AI]
+  AGENT --> RAG
   AGENT --> TOOLS[领域工具]
   TOOLS --> MATCH[确定性评分引擎]
   TOOLS --> RAG[知识检索]
@@ -173,7 +174,7 @@ CareerAgent/
 
 ## 当前边界
 
-- 内置检索适合当前知识库规模，尚未接入向量数据库。
+- [对话流程与检索验证](docs/agent-workflow.md)采用小规模内存检索，本地默认启用 LangChain4j 中文 BGE 量化模型，生产环境默认仅用 BM25。
 - 本地文件存储适合单机和演示环境，生产环境应替换为对象存储。
 - 访客数据用于产品体验，不作为长期账号数据保存承诺。
 - 项目提供求职准备辅助，不对录用结果作出预测或保证。
