@@ -35,12 +35,11 @@ public class InMemoryStore {
 
     @PostConstruct
     public void initialize() {
-        if (persistence != null && persistence.load().map(this::restore).orElse(false)) return;
+        if (persistence != null) persistence.load().ifPresent(this::restore);
         seedSkills();
     }
 
     public void seedSkills() {
-        if (!skills.isEmpty()) return;
         addSkill("JAVA", "Java", "LANGUAGE", "java17", "jdk");
         addSkill("SPRING_BOOT", "Spring Boot", "FRAMEWORK", "springboot", "spring boot", "spring");
         addSkill("MYSQL", "MySQL", "DATABASE", "mysql", "sql");
@@ -53,9 +52,15 @@ public class InMemoryStore {
         addSkill("NETWORK", "计算机网络", "CS_FUNDAMENTAL", "计算机网络", "tcp", "http");
         addSkill("OS", "操作系统", "CS_FUNDAMENTAL", "操作系统", "os");
         addSkill("MQ", "消息队列", "MIDDLEWARE", "消息队列", "rabbitmq", "kafka", "rocketmq");
+        addSkill("AI_CODING", "AI 辅助开发", "AI", "AI辅助开发", "Codex", "Claude Code");
+        addSkill("CONTEXT_ENGINEERING", "上下文工程", "AI", "Context 工程", "Context工程", "Context Engineering");
+        addSkill("TOOL_CALLING", "Tool Calling", "AI", "工具调用", "Function Calling");
+        addSkill("LONG_TERM_MEMORY", "长期记忆", "AI", "Long-term Memory", "Long Term Memory");
+        addSkill("RAG", "RAG", "AI", "检索增强生成", "Retrieval-Augmented Generation");
     }
 
     private void addSkill(String code, String name, String category, String... aliases) {
+        if (skills.values().stream().anyMatch(skill -> skill.code().equals(code))) return;
         long id = nextId();
         skills.put(id, new Skill(id, code, name, category, List.of(aliases)));
     }
@@ -85,12 +90,11 @@ public class InMemoryStore {
                 savedMessages, savedKnowledge, Map.copyOf(savedInterviews), Map.copyOf(savedQuestions));
     }
 
-    private boolean restore(StoreSnapshot state) {
+    private void restore(StoreSnapshot state) {
         ids.set(Math.max(100, state.lastId()));
         users.putAll(state.users()); profiles.putAll(state.profiles()); skills.putAll(state.skills());
         userSkills.putAll(state.userSkills()); resumes.putAll(state.resumes()); jobs.putAll(state.jobs());
         conversations.putAll(state.conversations()); messages.putAll(state.messages()); knowledge.putAll(state.knowledge());
         interviews.putAll(state.interviews()); questions.putAll(state.questions());
-        return true;
     }
 }

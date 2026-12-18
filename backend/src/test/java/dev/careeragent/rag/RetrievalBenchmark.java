@@ -15,7 +15,7 @@ class RetrievalBenchmark {
     @Test void compareRankings() throws Exception {
         var store = new InMemoryStore();
         var service = new KnowledgeService(store);
-        service.seed();
+        service.seedCore(); // Keep the original 27-chunk benchmark corpus fixed.
         for (String line : Files.readAllLines(Path.of("src/test/resources/distractors.txt"))) {
             String[] fields = line.split("\\|");
             service.add(fields[0] + " 面试知识", "benchmark", fields[0], fields[1], fields[2]);

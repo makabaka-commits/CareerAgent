@@ -17,6 +17,7 @@ public class AuthFilter extends OncePerRequestFilter {
     private final TokenService tokens;
     public AuthFilter(TokenService tokens) { this.tokens = tokens; }
 
+    @Override protected boolean shouldNotFilterAsyncDispatch() { return false; }
     @Override protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getRequestURI();
         return !path.startsWith("/api/v1/") || path.startsWith("/api/v1/auth/");

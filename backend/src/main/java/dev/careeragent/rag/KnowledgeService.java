@@ -19,6 +19,17 @@ public class KnowledgeService {
     }
 
     @PostConstruct void seed(){
+        seedCore();
+        seedOnce("Agent 开发实战","knowledge/agent/coding","AI 辅助开发","Codex 与 Claude Code","选一次真实改动，展示你给 Codex 或 Claude Code 的约束、生成的差异和自己发现的问题。用失败用例复现，再运行回归测试，说明哪些代码由你审查或修改。");
+        seedOnce("Agent 开发实战","knowledge/agent/tools","Tool Calling","工具调用与权限","以查询简历为例，说明模型如何根据工具描述发出结构化参数，服务端如何校验参数和资源归属、执行方法并回传结果。再演示传入他人简历 ID 时如何拒绝访问。");
+        seedOnce("Agent 开发实战","knowledge/agent/context","上下文工程","Context Engineering 与上下文预算","画出系统指令、当前问题、近期会话和检索证据的组装顺序。若超出 Token 预算，先移除重复或低相关材料，保留当前目标与关键约束。对比裁剪前后的引用和回答完整性。");
+        seedOnce("Agent 开发实战","knowledge/agent/memory","长期记忆","Memory 与历史面试反馈","举例说明用户上周并发得分低、本周已掌握时如何更新画像。按用户和岗位隔离记录，同一技能优先采用最新评分。换一个岗位测试，确认不会引用无关面试记录。");
+        seedOnce("Agent 开发实战","knowledge/agent/retrieval","RAG","RAG 混合检索","准备一个 BM25 与向量召回排序不同的例子。解释 RRF 如何按名次融合，对比调整前后的前三条结果，再用无答案问题检查是否误召回。");
+        seedOnce("Agent 开发实战","knowledge/agent/graph","Agent","Agent 编排与 LangGraph4j","画出状态图，标明哪些步骤由模型选择，哪些由条件边决定。模拟一次回答残缺，验证修订次数上限和超时后的降级路径。");
+        seedOnce("Agent 开发实战","knowledge/agent/mcp","MCP","MCP 客户端与工具服务","区分模型发起的工具调用与 MCP 客户端发现和调用服务端工具的过程。用只读工具演示权限边界、参数校验和服务超时处理。");
+    }
+
+    void seedCore(){
 
         seedOnce("Java 实习面试知识","knowledge/java/core.md","Java","集合与并发","HashMap 需要解释哈希、桶、冲突处理、扩容和线程安全边界。并发场景应根据访问模式选择 ConcurrentHashMap。");
         seedOnce("Spring Boot 工程实践","knowledge/spring/boot.md","Spring Boot","依赖注入","说明依赖注入时，应结合构造器注入、可测试性、单一职责与 Bean 生命周期，并给出项目中的实际例子。");
